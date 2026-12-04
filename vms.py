@@ -155,6 +155,58 @@ def stop(ctx, force, patterns):
 
 
 @cli.command()
+@click.option(
+    "-f", "--force", help="Power off instead of gentle shut down", is_flag=True
+)
+@click.option("-t", "--timeout", help="Timeout in seconds", default=30)
+@click.argument("patterns", nargs=-1, shell_complete=complete_domain_pattern)
+@click.pass_context
+def restart(ctx, force, timeout, patterns):
+    """
+    restart all vms matching a pattern
+
+    PATTERNS: the list of patterns matching the VM name. If none is set matches all VMs.
+    """
+    console = Console()
+    deadline = time.monotonic() + timeout
+    domains_to_restart = []
+    for dom in ctx.obj.listAllDomains():
+        if dom.state()[0] == libvirt.VIR_DOMAIN_RUNNING and matches(
+            dom.name(), patterns
+        ):
+            domains_to_restart.append(dom)
+
+    with console.status("[bold green]Restarting domains..."):
+        for dom in domains_to_restart:
+            try:
+                if force:
+                    dom.destroy()
+                    console.print("Powered off " + dom.name())
+                else:
+                    dom.shutdown()
+                    console.print("Triggered shutdown of " + dom.name())
+            except libvirt.libvirtError as err:
+                console.print(
+                    "Failed to shut down {}: {}".format(dom.name(), err),
+                    style="bold red",
+                )
+
+        console.print("[bold]Waiting for shutdowns...")
+        remaining_time = deadline - time.monotonic()
+        while remaining_time > 0 and domains_to_restart:
+            restarted = []
+
+            for dom in domains_to_restart:
+                if dom.state()[0] == libvirt.VIR_DOMAIN_SHUTOFF:
+                    dom.create()
+                    console.print(dom.name() + " restarted")
+                    restarted.append(dom)
+
+            remaining_time = deadline - time.monotonic()
+            domains_to_restart = [d for d in domains_to_restart if d not in restarted]
+
+
+@cli.command()
 @click.argument("patterns", nargs=-1, shell_complete=complete_domain_pattern)
 @click.pass_context
 def delete(ctx, patterns):
